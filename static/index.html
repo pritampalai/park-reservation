@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lightning Lane — Staff Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<nav>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+    </svg>
+    Lightning Lane
+  </div>
+  <div class="nav-links">
+    <a href="/" class="active">Staff Dashboard</a>
+    <a href="/booking">Guest Booking</a>
+  </div>
+</nav>
+
+<main>
+  <div id="alertArea"></div>
+
+  <!-- ── Create Ride ── -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>Create Ride</h2>
+        <div class="subtitle">Add a new attraction to the Lightning Lane system</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Ride Name</label>
+          <input type="text" id="rideName" placeholder="e.g. Space Mountain">
+        </div>
+        <div class="form-group">
+          <label>Capacity per Slot</label>
+          <input type="number" id="rideCapacity" placeholder="e.g. 50" min="1">
+        </div>
+        <div class="form-group">
+          <label>Slot Interval</label>
+          <select id="rideInterval">
+            <option value="15">15 minutes</option>
+            <option value="30" selected>30 minutes</option>
+            <option value="60">60 minutes</option>
+          </select>
+        </div>
+        <div class="form-group" style="justify-content:flex-end; padding-top:22px">
+          <button class="btn btn-primary" onclick="createRide()">+ Add Ride</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Rides Table ── -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>Rides</h2>
+        <div class="subtitle">Manage attractions and generate time slots</div>
+      </div>
+      <button class="btn btn-outline btn-sm" onclick="loadRides()">↻ Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Ride Name</th>
+            <th>Capacity / Slot</th>
+            <th>Interval</th>
+            <th>Slots Generated</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="ridesBody">
+          <tr>
+            <td colspan="6">
+              <div class="empty-state">
+                <div class="icon">🎢</div>
+                No rides yet — create one above
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ── Slots Table ── -->
+  <div class="card" id="slotsCard" style="display:none">
+    <div class="card-header">
+      <div>
+        <h2 id="slotsTitle">Slots</h2>
+        <div class="subtitle" id="slotsSubtitle"></div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" onclick="refreshSlots()">↻ Refresh</button>
+        <button class="btn btn-outline btn-sm" onclick="closeSlots()">✕ Close</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Slot ID</th>
+            <th>Start Time</th>
+            <th>End Time</th>
+            <th>Total Cap</th>
+            <th>LL Cap</th>
+            <th>LL Booked</th>
+            <th>LL Available</th>
+            <th>Std Cap</th>
+            <th>Std Booked</th>
+            <th>LL Status</th>
+          </tr>
+        </thead>
+        <tbody id="slotsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<!-- ── Generate Slots Modal ── -->
+<div class="modal-overlay" id="genModal">
+  <div class="modal">
+    <h3>⏱ Generate Slots</h3>
+    <input type="hidden" id="genRideId">
+    <div class="form-row" style="grid-template-columns:1fr">
+      <div class="form-group">
+        <label>Date</label>
+        <input type="date" id="genDate">
+      </div>
+      <div class="form-group">
+        <label>Park Open Time</label>
+        <input type="time" id="genOpenTime" value="09:00">
+      </div>
+      <div class="form-group">
+        <label>Park Close Time</label>
+        <input type="time" id="genCloseTime" value="22:00">
+      </div>
+    </div>
+    <p style="font-size:12.5px;color:#64748B;margin-top:8px">
+      Slots will activate automatically when their start time arrives.
+      LL capacity grows linearly throughout each slot window.
+    </p>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="generateSlots()">Generate Slots</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+<script>
+  let activeRideId = null;
+  let activeRideName = null;
+
+  // ── Rides ──
+
+  async function loadRides() {
+    try {
+      const rides = await api('GET', '/rides/');
+      renderRides(rides);
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  function renderRides(rides) {
+    const tbody = document.getElementById('ridesBody');
+    if (!rides.length) {
+      tbody.innerHTML = `<tr><td colspan="6">
+        <div class="empty-state"><div class="icon">🎢</div>No rides yet — create one above</div>
+      </td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rides.map(r => `
+      <tr>
+        <td class="td-muted">#${r.id}</td>
+        <td><strong>${r.name}</strong></td>
+        <td>${r.capacity_per_slot} guests</td>
+        <td>${r.slot_interval_minutes} min</td>
+        <td><span id="slotCount-${r.id}" class="td-muted">—</span></td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" onclick="openGenSlots(${r.id}, '${esc(r.name)}')">
+            + Generate Slots
+          </button>
+          <button class="btn btn-primary btn-sm" onclick="viewSlots(${r.id}, '${esc(r.name)}')">
+            View Slots
+          </button>
+        </td>
+      </tr>
+    `).join('');
+
+    // load slot counts in parallel
+    rides.forEach(r => loadSlotCount(r.id));
+  }
+
+  async function loadSlotCount(rideId) {
+    try {
+      const slots = await api('GET', `/rides/${rideId}/slots`);
+      const el = document.getElementById(`slotCount-${rideId}`);
+      if (el) el.textContent = `${slots.length} slot${slots.length !== 1 ? 's' : ''}`;
+    } catch (_) {}
+  }
+
+  async function createRide() {
+    const name = document.getElementById('rideName').value.trim();
+    const capacity = parseInt(document.getElementById('rideCapacity').value);
+    const interval = parseInt(document.getElementById('rideInterval').value);
+    if (!name) { showAlert('Please enter a ride name', 'error'); return; }
+    if (!capacity || capacity < 1) { showAlert('Please enter a valid capacity', 'error'); return; }
+    try {
+      await api('POST', '/rides/', { name, capacity_per_slot: capacity, slot_interval_minutes: interval });
+      showAlert(`Ride "${name}" created`);
+      document.getElementById('rideName').value = '';
+      document.getElementById('rideCapacity').value = '';
+      loadRides();
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  // ── Slots ──
+
+  function openGenSlots(rideId, rideName) {
+    document.getElementById('genRideId').value = rideId;
+    document.getElementById('genDate').value = todayISO();
+    document.getElementById('genModal').classList.add('show');
+  }
+
+  function closeModal() {
+    document.getElementById('genModal').classList.remove('show');
+  }
+
+  async function generateSlots() {
+    const rideId = document.getElementById('genRideId').value;
+    const date = document.getElementById('genDate').value;
+    const open = document.getElementById('genOpenTime').value;
+    const close = document.getElementById('genCloseTime').value;
+    if (!date) { showAlert('Please pick a date', 'error'); return; }
+    if (open >= close) { showAlert('Open time must be before close time', 'error'); return; }
+    try {
+      const slots = await api('POST', `/rides/${rideId}/slots`, {
+        date, park_open_time: open, park_close_time: close,
+      });
+      closeModal();
+      showAlert(`Generated ${slots.length} slots for ${date}`);
+      loadRides();
+      if (activeRideId == rideId) viewSlots(rideId, activeRideName);
+    } catch (e) {
+      showAlert(e.message, 'error');
+      closeModal();
+    }
+  }
+
+  async function viewSlots(rideId, rideName) {
+    activeRideId = rideId;
+    activeRideName = rideName;
+    try {
+      const slots = await api('GET', `/rides/${rideId}/slots`);
+      renderSlots(slots, rideName);
+      document.getElementById('slotsCard').style.display = 'block';
+      document.getElementById('slotsCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  async function refreshSlots() {
+    if (activeRideId) viewSlots(activeRideId, activeRideName);
+  }
+
+  function closeSlots() {
+    document.getElementById('slotsCard').style.display = 'none';
+    activeRideId = null;
+  }
+
+  function renderSlots(slots, rideName) {
+    document.getElementById('slotsTitle').textContent = `Slots — ${rideName}`;
+    document.getElementById('slotsSubtitle').textContent =
+      `${slots.length} slot${slots.length !== 1 ? 's' : ''} · LL capacity grows linearly as each slot progresses`;
+
+    const tbody = document.getElementById('slotsBody');
+    if (!slots.length) {
+      tbody.innerHTML = `<tr><td colspan="10">
+        <div class="empty-state"><div class="icon">📅</div>No slots yet — click "Generate Slots" on the ride above</div>
+      </td></tr>`;
+      return;
+    }
+
+    const now = new Date();
+    tbody.innerHTML = slots.map(s => {
+      const start = new Date(s.start_time + 'Z');
+      const end   = new Date(s.end_time + 'Z');
+      const isPast    = end < now;
+      const isActive  = start <= now && now < end;
+      const isFuture  = start > now;
+
+      const rowStyle = isPast ? 'opacity:0.5' : '';
+      const timeBadge = isActive
+        ? '<span class="badge badge-green">● Live</span>'
+        : isFuture
+          ? '<span class="badge badge-blue">Upcoming</span>'
+          : '<span class="badge badge-gray">Past</span>';
+
+      const llBadge = s.ll_active
+        ? `<span class="badge badge-amber">⚡ Active</span>`
+        : `<span class="badge badge-gray">Inactive</span>`;
+
+      return `
+        <tr style="${rowStyle}">
+          <td class="td-muted">#${s.id}</td>
+          <td>${fmtTime(s.start_time)} ${timeBadge}</td>
+          <td>${fmtTime(s.end_time)}</td>
+          <td>${s.total_capacity}</td>
+          <td>${s.ll_capacity}</td>
+          <td>
+            ${s.ll_booked}
+            ${progressBar(s.ll_booked, s.ll_capacity)}
+          </td>
+          <td><strong style="color:${s.ll_available > 0 ? '#059669' : '#DC2626'}">${s.ll_available}</strong></td>
+          <td>${s.standard_capacity}</td>
+          <td>${s.standard_booked}</td>
+          <td>${llBadge}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function esc(str) {
+    return str.replace(/'/g, "\\'");
+  }
+
+  // ── Init ──
+  loadRides();
+
+  // Auto-refresh slots every 30s while viewing
+  setInterval(() => { if (activeRideId) refreshSlots(); }, 30000);
+</script>
+</body>
+</html>

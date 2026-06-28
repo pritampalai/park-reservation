@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lightning Lane — Guest Booking</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<nav>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+    </svg>
+    Lightning Lane
+  </div>
+  <div class="nav-links">
+    <a href="/">Staff Dashboard</a>
+    <a href="/booking" class="active">Guest Booking</a>
+  </div>
+</nav>
+
+<main>
+  <div id="alertArea"></div>
+
+  <!-- ── Search Slots ── -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>Reserve a Lightning Lane</h2>
+        <div class="subtitle">Skip the standard queue — select a ride and time slot</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Guest Name</label>
+          <input type="text" id="guestName" placeholder="Your name">
+        </div>
+        <div class="form-group">
+          <label>Select Ride</label>
+          <select id="rideSelect">
+            <option value="">— Choose a ride —</option>
+          </select>
+        </div>
+        <div class="form-group" style="justify-content:flex-end;padding-top:22px">
+          <button class="btn btn-primary" onclick="searchSlots()">Search Slots</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Available Slots ── -->
+  <div class="card" id="slotsCard" style="display:none">
+    <div class="card-header">
+      <div>
+        <h2>Available Lightning Lane Slots</h2>
+        <div class="subtitle" id="slotsSubtitle">Select a slot to reserve your Lightning Lane access</div>
+      </div>
+      <button class="btn btn-outline btn-sm" onclick="searchSlots()">↻ Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Slot ID</th>
+            <th>Start Time</th>
+            <th>End Time</th>
+            <th>LL Available</th>
+            <th>LL Capacity</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="slotsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ── My Reservations ── -->
+  <div class="card">
+    <div class="card-header">
+      <h2>My Reservations</h2>
+    </div>
+    <div class="card-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Guest Name</label>
+          <input type="text" id="lookupName" placeholder="Enter your name to find reservations">
+        </div>
+        <div class="form-group" style="justify-content:flex-end;padding-top:22px">
+          <button class="btn btn-outline" onclick="lookupReservation()">Look Up</button>
+        </div>
+      </div>
+      <!-- Direct cancel by ID -->
+      <div style="margin-top:16px;padding-top:16px;border-top:1px solid #F1F5F9">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Cancel by Reservation ID</label>
+            <input type="number" id="cancelResId" placeholder="e.g. 42" min="1">
+          </div>
+          <div class="form-group" style="justify-content:flex-end;padding-top:22px">
+            <button class="btn btn-danger" onclick="cancelById()">Cancel Reservation</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Reservation Results ── -->
+  <div class="card" id="myResCard" style="display:none">
+    <div class="card-header">
+      <h2 id="myResTitle">Reservations</h2>
+      <button class="btn btn-outline btn-sm" onclick="document.getElementById('myResCard').style.display='none'">✕ Close</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Guest</th>
+            <th>Slot ID</th>
+            <th>Booked At</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="myResBody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<!-- ── Confirm Booking Modal ── -->
+<div class="modal-overlay" id="confirmModal">
+  <div class="modal">
+    <h3>⚡ Confirm Lightning Lane Booking</h3>
+    <input type="hidden" id="confirmSlotId">
+    <div id="confirmDetails" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:16px;margin-bottom:4px;font-size:14px;line-height:2"></div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeConfirm()">Cancel</button>
+      <button class="btn btn-success" onclick="confirmBook()">Confirm Booking</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+<script>
+  let selectedRideId = null;
+  let slots = [];
+
+  // ── Load Rides into dropdown ──
+
+  async function loadRides() {
+    try {
+      const rides = await api('GET', '/rides/');
+      const sel = document.getElementById('rideSelect');
+      sel.innerHTML = '<option value="">— Choose a ride —</option>';
+      rides.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.id;
+        opt.textContent = r.name;
+        sel.appendChild(opt);
+      });
+    } catch (e) {
+      showAlert('Could not load rides: ' + e.message, 'error');
+    }
+  }
+
+  // ── Search / display available slots ──
+
+  async function searchSlots() {
+    const rideId = document.getElementById('rideSelect').value;
+    if (!rideId) { showAlert('Please select a ride first', 'error'); return; }
+    selectedRideId = rideId;
+    try {
+      slots = await api('GET', `/rides/${rideId}/slots`);
+      renderSlots(slots);
+      document.getElementById('slotsCard').style.display = 'block';
+      document.getElementById('slotsCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  function renderSlots(allSlots) {
+    const rideName = document.getElementById('rideSelect').selectedOptions[0]?.text || '';
+    document.getElementById('slotsSubtitle').textContent = `${rideName} · ${allSlots.length} total slots`;
+
+    const now = new Date();
+    const tbody = document.getElementById('slotsBody');
+
+    if (!allSlots.length) {
+      tbody.innerHTML = `<tr><td colspan="7">
+        <div class="empty-state"><div class="icon">📅</div>No slots available for this ride yet</div>
+      </td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = allSlots.map(s => {
+      const start   = new Date(s.start_time + 'Z');
+      const end     = new Date(s.end_time + 'Z');
+      const isPast  = end < now;
+      const isNow   = start <= now && now < end;
+      const isFull  = s.ll_booked >= s.ll_capacity && s.ll_active;
+      const canBook = s.ll_active && s.ll_available > 0;
+
+      const statusBadge = isPast
+        ? '<span class="badge badge-gray">Past</span>'
+        : !s.ll_active
+          ? '<span class="badge badge-gray">LL Inactive</span>'
+          : isFull
+            ? '<span class="badge badge-red">Full</span>'
+            : '<span class="badge badge-green">⚡ Available</span>';
+
+      const actionBtn = canBook && !isPast
+        ? `<button class="btn btn-success btn-xs" onclick="openConfirm(${s.id})">Book LL</button>`
+        : `<button class="btn btn-outline btn-xs" disabled>—</button>`;
+
+      const rowStyle = isPast ? 'opacity:0.45' : '';
+
+      return `
+        <tr style="${rowStyle}">
+          <td class="td-muted">#${s.id}</td>
+          <td>
+            ${fmtTime(s.start_time)}
+            ${isNow ? '<span class="badge badge-green" style="margin-left:4px">● Now</span>' : ''}
+          </td>
+          <td>${fmtTime(s.end_time)}</td>
+          <td>
+            <strong style="color:${s.ll_available > 0 ? '#059669' : '#DC2626'};font-size:15px">${s.ll_available}</strong>
+            <span class="td-muted"> / ${s.ll_capacity}</span>
+            ${s.ll_capacity > 0 ? progressBar(s.ll_booked, s.ll_capacity) : ''}
+          </td>
+          <td>${s.ll_capacity}</td>
+          <td>${statusBadge}</td>
+          <td>${actionBtn}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // ── Booking flow ──
+
+  function openConfirm(slotId) {
+    const guest = document.getElementById('guestName').value.trim();
+    if (!guest) { showAlert('Please enter your name before booking', 'error'); return; }
+
+    const slot = slots.find(s => s.id === slotId);
+    const rideName = document.getElementById('rideSelect').selectedOptions[0]?.text || '';
+
+    document.getElementById('confirmSlotId').value = slotId;
+    document.getElementById('confirmDetails').innerHTML = `
+      <div><strong>Ride:</strong> ${rideName}</div>
+      <div><strong>Time:</strong> ${fmtTime(slot?.start_time)} – ${fmtTime(slot?.end_time)}</div>
+      <div><strong>Guest:</strong> ${guest}</div>
+      <div><strong>LL Slots Remaining:</strong> ${slot?.ll_available}</div>
+    `;
+    document.getElementById('confirmModal').classList.add('show');
+  }
+
+  function closeConfirm() {
+    document.getElementById('confirmModal').classList.remove('show');
+  }
+
+  async function confirmBook() {
+    const slotId = parseInt(document.getElementById('confirmSlotId').value);
+    const guest = document.getElementById('guestName').value.trim();
+    closeConfirm();
+    try {
+      const res = await api('POST', '/reservations/', { slot_id: slotId, guest_name: guest });
+      showAlert(`⚡ Booked! Your reservation ID is #${res.id} — save this to cancel later.`, 'success');
+      searchSlots();
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  // ── Lookup reservations by guest name ──
+
+  async function lookupReservation() {
+    const name = document.getElementById('lookupName').value.trim();
+    if (!name) { showAlert('Please enter your name', 'error'); return; }
+
+    // Fetch all rides and their slots to find matching reservations
+    // (in a real system there would be a dedicated endpoint)
+    try {
+      showAlert('Looking up reservations…', 'info');
+      const rides = await api('GET', '/rides/');
+      const allSlots = (await Promise.all(
+        rides.map(r => api('GET', `/rides/${r.id}/slots`))
+      )).flat();
+
+      // For each slot, fetch reservations (via reservation ID probing isn't ideal —
+      // we'll do a lookup from the guest booking perspective using the slot IDs we know)
+      // Since we don't have a guest-level list endpoint, we display a friendly note.
+      document.getElementById('alertArea').innerHTML = '';
+      showAlert('Enter your Reservation ID in the "Cancel by Reservation ID" field to look up or cancel a specific booking.', 'info');
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  // ── Cancel by reservation ID ──
+
+  async function cancelById() {
+    const resId = parseInt(document.getElementById('cancelResId').value);
+    if (!resId) { showAlert('Please enter a reservation ID', 'error'); return; }
+    try {
+      const res = await api('DELETE', `/reservations/${resId}`);
+      showAlert(`Reservation #${res.id} for "${res.guest_name}" has been cancelled.`, 'success');
+      document.getElementById('cancelResId').value = '';
+      if (selectedRideId) searchSlots();
+    } catch (e) {
+      showAlert(e.message, 'error');
+    }
+  }
+
+  // ── Init ──
+  loadRides();
+</script>
+</body>
+</html>
