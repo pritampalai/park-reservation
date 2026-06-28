@@ -30,6 +30,11 @@ park-reservation/
 │   ├── app.js                 # Shared JS utilities (API client, formatters)
 │   ├── index.html             # Staff dashboard
 │   └── booking.html           # Guest booking page
+├── tests/
+│   ├── conftest.py            # Pytest fixtures (client, ride, slots, booking)
+│   ├── test_pages.py          # Health check and UI page tests
+│   ├── test_rides.py          # Ride CRUD and slot generation tests
+│   └── test_reservations.py   # Booking, cancellation, and capacity enforcement tests
 └── requirements.txt
 ```
 
@@ -43,6 +48,22 @@ uvicorn main:app --reload
 ```
 
 The SQLite database (`lightning_lane.db`) is created automatically on first start.
+
+## Testing
+
+The test suite uses pytest with FastAPI's `TestClient` backed by a separate SQLite test database. Each test runs against a clean database — tables are created before the test and dropped after.
+
+```bash
+python -m pytest tests/ -v
+```
+
+**24 tests across 3 modules:**
+
+| Module | Tests |
+|--------|-------|
+| `test_pages.py` | Health check, staff dashboard, booking page, API docs |
+| `test_rides.py` | Ride CRUD, duplicate name rejection, slot generation, time-based LL formula, rebalance |
+| `test_reservations.py` | LL booking, multi-guest booking, slot count accuracy, cancellation, double-cancel, capacity overflow |
 
 ## Pages
 

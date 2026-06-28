@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__mcp-registry__search_mcp_registry",
+      "Bash(python *)",
+      "Bash(uvicorn main:app --host 127.0.0.1 --port 8000)",
+      "Bash(curl -s http://127.0.0.1:8000/health)",
+      "Bash(python3 -c \"from datetime import datetime; print\\('UTC now:', datetime.utcnow\\(\\)\\)\")",
+      "Bash(curl -s http://127.0.0.1:8000/rides/1/slots)",
+      "Bash(python3 -c \"import sys,json; slots=json.load\\(sys.stdin\\); [print\\(s['id'], s['start_time'], s['ll_active']\\) for s in slots[:5]]\")"
+    ]
+  }
+}
